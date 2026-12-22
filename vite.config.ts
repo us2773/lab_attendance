@@ -16,6 +16,10 @@ export default defineConfig(({ mode }) => {
           target,
           rewrite: (path) => path.replace(/^\/api/, ''),
         },
+        '^/api/v3/': {
+          target,
+          rewrite: (path) => path.replace(/^\/api/, ''),
+        },
       } : undefined,
     },
   }
