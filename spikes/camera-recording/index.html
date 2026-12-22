@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>カメラ録画形式の検証</title>
+  <style>
+    body { max-width: 760px; margin: 2rem auto; padding: 0 1rem; font-family: sans-serif; line-height: 1.6; color: #222; }
+    video { display: block; width: 100%; max-width: 540px; background: #222; border-radius: 8px; }
+    button { margin: .4rem .4rem .4rem 0; padding: .6rem 1rem; font-size: 1rem; }
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1rem; }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    #status { font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>カメラ録画形式の検証</h1>
+  <p>カメラを許可すると5秒間録画し、録画結果をこの画面で再生できます。動画はページ内のメモリだけに保持され、保存・送信されません。再読み込みまたはページを閉じると消えます。</p>
+  <p>ブラウザの対応判定は録画成功を保証しません。録画後の形式と再生結果も確認してください。</p>
+  <h2>録画形式の対応判定</h2>
+  <dl id="support"></dl>
+  <button id="record" type="button">5秒間録画する</button>
+  <button id="stop" type="button" disabled>録画を中止する</button>
+  <p id="status" role="status" aria-live="polite">録画待ち</p>
+  <dl>
+    <dt>ブラウザ情報</dt><dd id="browser"></dd>
+    <dt>録画時の形式</dt><dd id="format">未録画</dd>
+    <dt>録画サイズ</dt><dd id="size">未録画</dd>
+  </dl>
+  <h2>録画結果</h2>
+  <video id="playback" controls playsinline></video>
+  <script type="module">
+    const types = ['video/mp4', 'video/quicktime', 'video/webm'];
+    const support = document.querySelector('#support');
+    const recordButton = document.querySelector('#record');
+    const stopButton = document.querySelector('#stop');
+    const status = document.querySelector('#status');
+    const format = document.querySelector('#format');
+    const size = document.querySelector('#size');
+    const playback = document.querySelector('#playback');
+    const recorderAvailable = typeof MediaRecorder !== 'undefined';
+    document.querySelector('#browser').textContent = navigator.userAgent;
+    for (const type of types) {
+      const term = document.createElement('dt');
+      const value = document.createElement('dd');
+      term.textContent = type;
+      value.textContent = recorderAvailable && typeof MediaRecorder.isTypeSupported === 'function'
+        ? (MediaRecorder.isTypeSupported(type) ? '対応の可能性あり' : '非対応') : '判定不可';
+      support.append(term, value);
+    }
+    let stream = null;
+    let recorder = null;
+    let timer = null;
+    let resultUrl = null;
+    let cancelled = false;
+    function releaseCamera() {
+      if (stream) stream.getTracks().forEach(track => track.stop());
+      stream = null;
+    }
+    function clearResult() {
+      playback.removeAttribute('src');
+      playback.load();
+      if (resultUrl) URL.revokeObjectURL(resultUrl);
+      resultUrl = null;
+    }
+    function resetButtons() {
+      recordButton.disabled = false;
+      stopButton.disabled = true;
+    }
+    recordButton.addEventListener('click', async () => {
+      recordButton.disabled = true;
+      clearResult();
+      format.textContent = '未録画';
+      size.textContent = '未録画';
+      cancelled = false;
+      if (!navigator.mediaDevices?.getUserMedia || !recorderAvailable) {
+        status.textContent = 'カメラまたは録画機能を利用できません。localhostまたはHTTPSとブラウザの設定を確認してください。';
+        resetButtons();
+        return;
+      }
+      try {
+        status.textContent = 'カメラの許可を待っています。';
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        const preferred = types.find(type => MediaRecorder.isTypeSupported(type));
+        recorder = preferred ? new MediaRecorder(stream, { mimeType: preferred }) : new MediaRecorder(stream);
+        const chunks = [];
+        let failed = false;
+        recorder.addEventListener('dataavailable', event => { if (event.data.size) chunks.push(event.data); });
+        recorder.addEventListener('error', () => { failed = true; status.textContent = '録画に失敗しました。'; });
+        recorder.addEventListener('stop', () => {
+          clearTimeout(timer);
+          releaseCamera();
+          resetButtons();
+          if (failed || cancelled) {
+            if (cancelled) status.textContent = '録画を中止しました。';
+            return;
+          }
+          const blob = new Blob(chunks, { type: recorder.mimeType });
+          if (!blob.size) { status.textContent = '録画データが空でした。'; return; }
+          resultUrl = URL.createObjectURL(blob);
+          playback.src = resultUrl;
+          format.textContent = recorder.mimeType || blob.type || 'ブラウザから取得できませんでした';
+          size.textContent = `${blob.size.toLocaleString()} バイト`;
+          status.textContent = '録画が完了しました。再生して映像を確認してください。';
+        }, { once: true });
+        recorder.start();
+        stopButton.disabled = false;
+        status.textContent = '録画中（5秒間）';
+        timer = setTimeout(() => { if (recorder.state !== 'inactive') recorder.stop(); }, 5000);
+      } catch (error) {
+        releaseCamera();
+        resetButtons();
+        status.textContent = `カメラまたは録画を開始できませんでした（${error.name || 'エラー'}）。権限、カメラの接続、他アプリによる使用を確認してください。`;
+      }
+    });
+    stopButton.addEventListener('click', () => {
+      cancelled = true;
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+    });
+    window.addEventListener('pagehide', () => {
+      clearTimeout(timer);
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+      releaseCamera();
+      if (resultUrl) URL.revokeObjectURL(resultUrl);
+    });
+  </script>
+</body>
+</html>
