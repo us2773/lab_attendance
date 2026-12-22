@@ -182,3 +182,9 @@
     border-right-color: var(--border);
   }
 }
+.analysis { width: min(100%, 640px); display: grid; gap: 16px; text-align: left; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row label { min-width: 110px; }
+input, select, button { font: inherit; padding: 6px; }
+video { width: min(100%, 480px); background: #222; aspect-ratio: 4 / 3; }
+.result { overflow-wrap: anywhere; }

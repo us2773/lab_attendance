@@ -1,7 +1,8 @@
 import { HealthCheck } from './components/HealthCheck'
+import { VideoAnalysis } from './components/VideoAnalysis'
 
 function App() {
-  return <main id="center"><h1>API接続確認</h1><HealthCheck /></main>
+  return <main id="center"><h1>lab_attendance</h1><HealthCheck /><VideoAnalysis /></main>
 }
 
 export default App

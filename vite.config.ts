@@ -12,6 +12,10 @@ export default defineConfig(({ mode }) => {
           target,
           rewrite: () => '/health',
         },
+        '^/api/v2/(users|analyses)(/|\\?|$)': {
+          target,
+          rewrite: (path) => path.replace(/^\/api/, ''),
+        },
       } : undefined,
     },
   }
