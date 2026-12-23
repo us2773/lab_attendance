@@ -19,6 +19,7 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [tab, setTab] = useState<'timeline' | 'calendar'>('timeline')
+  const [now, setNow] = useState(() => Date.now())
 
   const refresh = useCallback(async () => {
     try {
@@ -34,6 +35,10 @@ function App() {
     queueMicrotask(() => { if (active) void refresh() })
     return () => { active = false }
   }, [refresh])
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
   const retry = () => { setLoading(true); setError(''); void refresh() }
 
   const days = useMemo(() => {
@@ -44,6 +49,20 @@ function App() {
   const selectedUser = users.find((u) => u.user_id === userId)
   const [dayStart, dayEnd] = dayBounds(date)
   const selectedDate = new Date(dayStart)
+  const currentDay = localDay(new Date(now))
+  const timelineEnd = date === currentDay ? Math.max(now, dayStart + 1000) : dayEnd
+  const timelineRows = users.map((user) => ({ user, info: summarize(records[user.user_id] ?? [], date, now) }))
+  const eventTimes = timelineRows.flatMap(({ info }) => info.events.map((event) => event.time))
+  const carried = timelineRows.some(({ info }) => info.segments.some((segment) => segment.start === dayStart))
+  const earliest = eventTimes.length ? Math.min(...eventTimes) : carried ? dayStart : Math.min(dayStart + 7 * 60 * 60 * 1000, timelineEnd - 60_000)
+  const firstHour = new Date(earliest)
+  firstHour.setMinutes(0, 0, 0)
+  const timelineStart = Math.max(dayStart, Math.min(firstHour.getTime(), timelineEnd - 60_000))
+  const range = timelineEnd - timelineStart
+  const step = Math.max(1, Math.ceil(range / (6 * 60 * 60 * 1000)))
+  const ticks: number[] = []
+  for (let time = timelineStart; time < timelineEnd; time += step * 60 * 60 * 1000) ticks.push(time)
+  const position = (time: number) => (time - timelineStart) / range * 100
   const changeMonth = (delta: number) => setMonth((current) => new Date(current.getFullYear(), current.getMonth() + delta, 1))
   const changeDate = (delta: number) => {
     const next = new Date(dayStart); next.setDate(next.getDate() + delta)
@@ -71,11 +90,18 @@ function App() {
       </section>
       <section className="section timeline-section" role="tabpanel" id="panel-timeline" aria-labelledby="tab-timeline" hidden={tab !== 'timeline'}>
         <div className="section-heading"><div><h2 id="timeline-title">タイムライン</h2></div><div className="controls"><button onClick={() => changeDate(-1)} aria-label="前の日">‹</button><button onClick={goToday}>今日</button><button onClick={() => changeDate(1)} aria-label="次の日">›</button></div></div>
-        <div className="timeline-date"><h3>{selectedDate.getFullYear()}年 {selectedDate.getMonth() + 1}月 {selectedDate.getDate()}日 <span>{weekdays[selectedDate.getDay()]}曜日</span></h3><span>00:00 — 24:00</span></div>
-        <div className="timeline-scroll"><div className="timeline-table"><div className="timeline-header"><div>メンバー</div><div className="axis">{[0, 4, 8, 12, 16, 20, 24].map((hour) => <span key={hour} style={{ left: `${hour / 24 * 100}%` }}>{String(hour).padStart(2, '0')}:00</span>)}</div><div>在室時間</div></div>
-          {users.map((user, index) => {
-            const info = summarize(records[user.user_id] ?? [], date), color = colors[index % colors.length]
-            return <div className="timeline-row" key={user.user_id}><div className="person"><span className="avatar" style={{ backgroundColor: color }}>{user.name.slice(0, 1)}</span><span className="person-name">{user.name}</span></div><div className="track">{[0, 4, 8, 12, 16, 20, 24].map((hour) => <span className="gridline" key={hour} style={{ left: `${hour / 24 * 100}%` }} />)}{info.segments.map((segment, i) => <span className="bar" key={i} title={`${timeLabel(segment.start)} – ${timeLabel(segment.end)}`} style={{ left: `${(segment.start - dayStart) / (dayEnd - dayStart) * 100}%`, width: `${(segment.end - segment.start) / (dayEnd - dayStart) * 100}%`, backgroundColor: color }} />)}{info.invalid && info.events.map((event, i) => <span className="event-marker" key={i} style={{ left: `${(event.time - dayStart) / (dayEnd - dayStart) * 100}%` }} title={`${timeLabel(event.time)} ${event.tag}？`}><span className="event-dot" /><span className="event-label">{event.tag}？</span></span>)}</div><div className={`total ${info.invalid ? 'needs-review' : ''}`}>{info.invalid ? '要確認' : duration(info.minutes)}</div></div>
+        <div className="timeline-date"><h3>{selectedDate.getFullYear()}年 {selectedDate.getMonth() + 1}月 {selectedDate.getDate()}日 <span>{weekdays[selectedDate.getDay()]}曜日</span></h3></div>
+        <div className="timeline-scroll"><div className="timeline-table"><div className="timeline-header"><div>メンバー</div><div className="axis">{ticks.map((time) => <span key={time} style={{ left: `${position(time)}%` }}>{timeLabel(time)}</span>)}</div><div>在室時間</div></div>
+          {timelineRows.map(({ user, info }, index) => {
+            const color = colors[index % colors.length]
+            return <div className="timeline-row" key={user.user_id}><div className="person"><span className="avatar" style={{ backgroundColor: color }}>{user.name.slice(0, 1)}</span><span className="person-name">{user.name}</span></div><div className="track">{ticks.map((time) => <span className="gridline" key={time} style={{ left: `${position(time)}%` }} />)}{info.segments.map((segment, i) => {
+              const start = Math.max(segment.start, timelineStart), end = Math.min(segment.end, timelineEnd)
+              if (end <= start) return null
+              const fadeLeft = segment.start < timelineStart || (segment.start === dayStart && !info.events.some((event) => event.time === dayStart && (event.tag === '入室' || event.tag === '戻り')))
+              const fadeRight = !!segment.ongoing && date === currentDay && segment.end >= timelineEnd
+              const mask = `linear-gradient(to right, ${fadeLeft ? 'transparent' : 'black'} 0%, black ${fadeLeft ? '12%' : '0%'}, black ${fadeRight ? '88%' : '100%'}, ${fadeRight ? 'transparent' : 'black'} 100%)`
+              return <span className="bar" key={i} title={`${timeLabel(start)} – ${timeLabel(end)}`} style={{ left: `${position(start)}%`, width: `${position(end) - position(start)}%`, backgroundColor: color, maskImage: mask }} />
+            })}{info.events.filter((event) => event.invalid && event.time >= timelineStart && event.time <= timelineEnd).map((event, i) => <span className="event-marker" key={i} style={{ left: `${position(event.time)}%` }} title={`${timeLabel(event.time)} ${event.tag}？`}><span className="event-dot" /><span className="event-label">{event.tag}？</span></span>)}</div><div className={`total ${info.invalid ? 'needs-review' : ''}`}>{info.invalid ? '要確認' : duration(info.minutes)}</div></div>
           })}
           {!loading && !users.length && <div className="empty-row">表示できるメンバーがいません</div>}
         </div></div>
