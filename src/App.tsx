@@ -18,6 +18,7 @@ function App() {
   const [userId, setUserId] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [tab, setTab] = useState<'timeline' | 'calendar'>('timeline')
 
   const refresh = useCallback(async () => {
     try {
@@ -51,24 +52,25 @@ function App() {
   const goToday = () => { const now = new Date(); setDate(localDay(now)); setMonth(new Date(now.getFullYear(), now.getMonth(), 1)) }
 
   return <div className="app-shell">
-    <header className="topbar"><div className="brand"><span className="brand-icon">▦</span><span>lab attendance</span><span className="brand-divider">/</span><span className="brand-sub">勤怠記録</span></div><button className="refresh" onClick={retry} disabled={loading} aria-label="記録を更新">↻ <span>更新</span></button></header>
+    <header className="topbar"><button className="refresh" onClick={retry} disabled={loading} aria-label="記録を更新">↻ <span>更新</span></button></header>
     <main className="page">
-      <div className="page-heading"><div className="eyebrow">LAB ATTENDANCE</div><h1>勤怠記録</h1><p>研究室で過ごした時間を、日ごとに確認できます。</p></div>
+      <div className="page-heading"><h1>研究室在室チェック</h1></div>
+      <div className="tabs" role="group" aria-label="表示切り替え"><button id="tab-timeline" aria-pressed={tab === 'timeline'} aria-controls="panel-timeline" onClick={() => setTab('timeline')}>タイムライン</button><button id="tab-calendar" aria-pressed={tab === 'calendar'} aria-controls="panel-calendar" onClick={() => setTab('calendar')}>カレンダー</button></div>
       {error && <div className="notice error" role="alert">{error}。APIの起動と接続設定を確認してください。 <button onClick={retry}>再試行</button></div>}
       {loading && <div className="notice" role="status">記録を読み込んでいます…</div>}
       {!loading && !error && users.length === 0 && <div className="notice">登録されている利用者はいません。</div>}
-      <section className="section calendar-section" aria-labelledby="calendar-title">
-        <div className="section-heading"><div><div className="section-kicker">01 / CALENDAR</div><h2 id="calendar-title">カレンダー</h2><p>選択したメンバーの、1か月の在室時間</p></div><label className="user-select"><span>メンバー</span><select value={userId} onChange={(e) => setUserId(e.target.value)} disabled={!users.length} aria-label="カレンダーのメンバー">{users.length === 0 && <option value="">メンバーなし</option>}{users.map((user) => <option value={user.user_id} key={user.user_id}>{user.name}</option>)}</select></label></div>
-        <div className="calendar-toolbar"><div className="period"><h3>{monthLabel(month)}</h3><span>{selectedUser?.name ?? 'メンバー未選択'}</span></div><div className="controls"><button onClick={goToday}>今日</button><button onClick={() => changeMonth(-1)} aria-label="前の月">‹</button><button onClick={() => changeMonth(1)} aria-label="次の月">›</button></div></div>
+      <section className="section calendar-section" role="tabpanel" id="panel-calendar" aria-labelledby="tab-calendar" hidden={tab !== 'calendar'}>
+        <div className="section-heading"><div><h2 id="calendar-title">カレンダー</h2></div><label className="user-select"><span>メンバー</span><select value={userId} onChange={(e) => setUserId(e.target.value)} disabled={!users.length} aria-label="カレンダーのメンバー">{users.length === 0 && <option value="">メンバーなし</option>}{users.map((user) => <option value={user.user_id} key={user.user_id}>{user.name}</option>)}</select></label></div>
+        <div className="calendar-toolbar"><div className="period"><h3>{monthLabel(month)}</h3><span>{selectedUser?.name ?? 'メンバー未選択'}</span></div><div className="controls"><button onClick={() => changeMonth(-1)} aria-label="前の月">‹</button><button onClick={goToday}>今日</button><button onClick={() => changeMonth(1)} aria-label="次の月">›</button></div></div>
         <div className="calendar"><div className="weekdays">{weekdays.map((day) => <span key={day}>{day}</span>)}</div><div className="calendar-grid">{days.map((day, i) => {
           if (!day) return <div className="calendar-blank" key={`blank-${i}`} />
           const key = localDay(day), info = summarize(records[userId] ?? [], key)
           return <button className={`calendar-day ${key === date ? 'selected' : ''}`} key={key} onClick={() => setDate(key)} aria-label={`${key} ${info.invalid ? '記録に確認が必要' : duration(info.minutes)}`}><span className={`day-number ${key === today ? 'today' : ''}`}>{day.getDate()}</span>{info.invalid ? <span className="day-warning">要確認</span> : info.minutes !== null ? <span className="day-duration">{duration(info.minutes)}</span> : null}</button>
         })}</div></div>
-        <div className="calendar-foot"><span><i className="legend-dot" />在室時間</span><span><i className="legend-dot warning-dot" />記録を要確認</span><span className="foot-note">日付を選択すると、下のタイムラインが切り替わります</span></div>
+        <div className="calendar-foot"><span><i className="legend-dot" />在室時間</span><span><i className="legend-dot warning-dot" />記録を要確認</span></div>
       </section>
-      <section className="section timeline-section" aria-labelledby="timeline-title">
-        <div className="section-heading"><div><div className="section-kicker">02 / TIMELINE</div><h2 id="timeline-title">タイムライン</h2><p>選択した日の、メンバーごとの在室時間</p></div><div className="controls"><button onClick={() => changeDate(-1)} aria-label="前の日">‹</button><button onClick={() => changeDate(1)} aria-label="次の日">›</button></div></div>
+      <section className="section timeline-section" role="tabpanel" id="panel-timeline" aria-labelledby="tab-timeline" hidden={tab !== 'timeline'}>
+        <div className="section-heading"><div><h2 id="timeline-title">タイムライン</h2></div><div className="controls"><button onClick={() => changeDate(-1)} aria-label="前の日">‹</button><button onClick={goToday}>今日</button><button onClick={() => changeDate(1)} aria-label="次の日">›</button></div></div>
         <div className="timeline-date"><h3>{selectedDate.getFullYear()}年 {selectedDate.getMonth() + 1}月 {selectedDate.getDate()}日 <span>{weekdays[selectedDate.getDay()]}曜日</span></h3><span>00:00 — 24:00</span></div>
         <div className="timeline-scroll"><div className="timeline-table"><div className="timeline-header"><div>メンバー</div><div className="axis">{[0, 4, 8, 12, 16, 20, 24].map((hour) => <span key={hour} style={{ left: `${hour / 24 * 100}%` }}>{String(hour).padStart(2, '0')}:00</span>)}</div><div>在室時間</div></div>
           {users.map((user, index) => {
@@ -77,9 +79,7 @@ function App() {
           })}
           {!loading && !users.length && <div className="empty-row">表示できるメンバーがいません</div>}
         </div></div>
-        <div className="timeline-foot"><span>帯は在室時間、点は確認が必要な記録を表します。</span><span>時刻はこの端末のタイムゾーンで表示</span></div>
       </section>
-      <footer>lab attendance <span>·</span> 勤怠記録</footer>
     </main>
   </div>
 }
