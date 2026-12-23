@@ -1,7 +1,7 @@
 import type { Measurement } from './client'
 
 export type Event = { time: number; tag: string; invalid: boolean }
-export type Segment = { start: number; end: number }
+export type Segment = { start: number; end: number; ongoing?: boolean }
 export type Day = { segments: Segment[]; events: Event[]; invalid: boolean; minutes: number | null }
 const tags = new Set(['入室', '退室', '外出', '戻り'])
 
@@ -15,8 +15,8 @@ export function dayBounds(key: string): [number, number] {
   return [new Date(y, m - 1, d).getTime(), new Date(y, m - 1, d + 1).getTime()]
 }
 
-export function summarize(records: Measurement[], key: string): Day {
-  const events: Event[] = records.filter((r) => r.tag !== null && tags.has(r.tag)).map((r) => ({ time: Date.parse(r.captured_at), tag: r.tag!, invalid: false })).sort((a, b) => a.time - b.time)
+export function summarize(records: Measurement[], key: string, now = Date.now()): Day {
+  const events: Event[] = records.filter((r) => r.tag !== null && tags.has(r.tag) && Date.parse(r.captured_at) <= now).map((r) => ({ time: Date.parse(r.captured_at), tag: r.tag!, invalid: false })).sort((a, b) => a.time - b.time)
   const segments: Segment[] = []
   let state: 'unknown' | 'inside' | 'outside' | 'away' = 'unknown'
   let open: Event | null = null
@@ -33,12 +33,12 @@ export function summarize(records: Measurement[], key: string): Day {
       state = 'unknown'
     }
   }
-  if (open) open.invalid = true
+  if (open && now > open.time) segments.push({ start: open.time, end: now, ongoing: true })
   const [start, end] = dayBounds(key)
   const dayEvents = events.filter((e) => e.time >= start && e.time < end)
   const invalid = dayEvents.some((e) => e.invalid)
-  const clipped = segments.filter((s) => s.start < end && s.end > start).map((s) => ({ start: Math.max(start, s.start), end: Math.min(end, s.end) }))
-  return { segments: invalid ? [] : clipped, events: dayEvents, invalid, minutes: invalid || (!clipped.length && !dayEvents.length) ? null : Math.floor(clipped.reduce((sum, s) => sum + s.end - s.start, 0) / 60000) }
+  const clipped = segments.filter((s) => s.start < end && s.end > start).map((s) => ({ ...s, start: Math.max(start, s.start), end: Math.min(end, s.end) }))
+  return { segments: clipped, events: dayEvents, invalid, minutes: invalid || (!clipped.length && !dayEvents.length) ? null : Math.floor(clipped.reduce((sum, s) => sum + s.end - s.start, 0) / 60000) }
 }
 
 export function duration(minutes: number | null): string {

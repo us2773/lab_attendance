@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { summarize, duration } from '../src/attendance/model.ts'
+import { summarize as summarizeAt, duration } from '../src/attendance/model.ts'
 import { loadAttendance } from '../src/attendance/client.ts'
 
 const event = (id, time, tag) => ({ measurement_id: id, captured_at: `2026-12-${time}+09:00`, tag })
+const summarize = (records, day) => summarizeAt(records, day, Date.parse('2026-12-24T12:00:00+09:00'))
 
 test('外出を除いて在室時間を集計する', () => {
   const records = [event('1','23T09:00:00','入室'), event('2','23T12:00:00','外出'), event('3','23T13:00:00','戻り'), event('4','23T16:05:00','退室')]
@@ -18,21 +19,48 @@ test('日をまたぐ区間を日別に分割する', () => {
   assert.equal(summarize(records, '2026-12-23').minutes, 150)
 })
 
-test('退室が連続する日は帯を出さず全記録を点で表示できる', () => {
+test('退室が連続しても確定した在室区間を保持する', () => {
   const records = [event('1','23T09:00:00','入室'), event('2','23T10:00:00','退室'), event('3','23T11:00:00','退室')]
   const day = summarize(records, '2026-12-23')
   assert.equal(day.invalid, true)
-  assert.deepEqual(day.segments, [])
+  assert.deepEqual(day.segments, [{ start: Date.parse('2026-12-23T09:00:00+09:00'), end: Date.parse('2026-12-23T10:00:00+09:00') }])
   assert.equal(day.minutes, null)
   assert.equal(day.events.length, 3)
+  assert.deepEqual(day.events.map((item) => item.invalid), [false, false, true])
 })
 
-test('未退室や対応のない戻りは推測せず要確認、無関係なタグは無視', () => {
-  assert.equal(summarize([event('1','23T09:00:00','入室')], '2026-12-23').invalid, true)
+test('対応のない戻りは要確認、無関係なタグは無視', () => {
   assert.equal(summarize([event('1','23T09:00:00','戻り')], '2026-12-23').invalid, true)
   const day = summarize([event('1','23T09:00:00','その他')], '2026-12-23')
   assert.equal(day.minutes, null)
   assert.equal(day.invalid, false)
+})
+
+test('在室中は現在時刻までを継続中の区間として集計する', () => {
+  const now = Date.parse('2026-12-23T11:30:00+09:00')
+  const day = summarizeAt([event('1','23T09:00:00','入室')], '2026-12-23', now)
+  assert.equal(day.invalid, false)
+  assert.equal(day.minutes, 150)
+  assert.deepEqual(day.segments, [{ start: Date.parse('2026-12-23T09:00:00+09:00'), end: now, ongoing: true }])
+})
+
+test('日をまたぐ在室中の区間を各日に分割する', () => {
+  const records = [event('1','22T23:00:00','入室')]
+  const now = Date.parse('2026-12-23T08:00:00+09:00')
+  assert.equal(summarizeAt(records, '2026-12-22', now).minutes, 60)
+  const day = summarizeAt(records, '2026-12-23', now)
+  assert.equal(day.minutes, 480)
+  assert.equal(day.segments[0].ongoing, true)
+})
+
+test('入室の連続は確認対象とし、未来の記録は現在の状態に反映しない', () => {
+  const records = [event('1','23T09:00:00','入室'), event('2','23T10:00:00','入室'), event('3','23T12:00:00','退室')]
+  const beforeDuplicate = summarizeAt(records, '2026-12-23', Date.parse('2026-12-23T09:30:00+09:00'))
+  assert.equal(beforeDuplicate.invalid, false)
+  assert.equal(beforeDuplicate.minutes, 30)
+  const afterDuplicate = summarizeAt(records, '2026-12-23', Date.parse('2026-12-23T10:30:00+09:00'))
+  assert.equal(afterDuplicate.invalid, true)
+  assert.deepEqual(afterDuplicate.events.map((item) => item.invalid), [true, true])
 })
 
 const response = (body) => new Response(JSON.stringify(body), { status: 200 })
