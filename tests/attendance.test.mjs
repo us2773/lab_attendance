@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { summarize as summarizeAt, duration } from '../src/attendance/model.ts'
-import { loadAttendance } from '../src/attendance/client.ts'
+import { summarize as summarizeAt, duration, validateChange } from '../src/attendance/model.ts'
+import { loadAttendance, writeAttendance } from '../src/attendance/client.ts'
 
 const event = (id, time, tag) => ({ measurement_id: id, captured_at: `2026-12-${time}+09:00`, tag })
 const summarize = (records, day) => summarizeAt(records, day, Date.parse('2026-12-24T12:00:00+09:00'))
@@ -23,7 +23,7 @@ test('退室が連続しても確定した在室区間を保持する', () => {
   const records = [event('1','23T09:00:00','入室'), event('2','23T10:00:00','退室'), event('3','23T11:00:00','退室')]
   const day = summarize(records, '2026-12-23')
   assert.equal(day.invalid, true)
-  assert.deepEqual(day.segments, [{ start: Date.parse('2026-12-23T09:00:00+09:00'), end: Date.parse('2026-12-23T10:00:00+09:00') }])
+  assert.deepEqual(day.segments, [{ start: Date.parse('2026-12-23T09:00:00+09:00'), end: Date.parse('2026-12-23T10:00:00+09:00'), startId: '1', endId: '2' }])
   assert.equal(day.minutes, null)
   assert.equal(day.events.length, 3)
   assert.deepEqual(day.events.map((item) => item.invalid), [false, false, true])
@@ -41,7 +41,7 @@ test('在室中は現在時刻までを継続中の区間として集計する',
   const day = summarizeAt([event('1','23T09:00:00','入室')], '2026-12-23', now)
   assert.equal(day.invalid, false)
   assert.equal(day.minutes, 150)
-  assert.deepEqual(day.segments, [{ start: Date.parse('2026-12-23T09:00:00+09:00'), end: now, ongoing: true }])
+  assert.deepEqual(day.segments, [{ start: Date.parse('2026-12-23T09:00:00+09:00'), end: now, startId: '1', ongoing: true }])
 })
 
 test('日をまたぐ在室中の区間を各日に分割する', () => {
@@ -76,4 +76,30 @@ test('不正な履歴は空の記録として扱わずエラーにする', async
   let call = 0
   t.mock.method(globalThis, 'fetch', async () => ++call === 1 ? response({ users: [{ user_id: 'u', name: '名前' }] }) : response({ measurements: [{ measurement_id: '1', captured_at: 'invalid', tag: '入室' }] }))
   await assert.rejects(loadAttendance(), /記録を読み取れませんでした/)
+})
+
+test('日をまたぐ帯と単独点は元の記録IDを保持する', () => {
+  const day = summarize([event('1','22T23:00:00','入室'), event('2','23T02:30:00','退室'), event('3','23T04:00:00','退室')], '2026-12-23')
+  assert.equal(day.segments[0].startId, '1')
+  assert.equal(day.segments[0].endId, '2')
+  assert.equal(day.events.find((item) => item.invalid).id, '3')
+})
+
+test('手動記録は前後の順序、未来日時、同じ秒を検証する', () => {
+  const records = [event('1','23T09:00:00','入室'), event('2','23T17:00:00','退室')]
+  const now = Date.parse('2026-12-24T12:00:00+09:00')
+  assert.equal(validateChange(records, event('2','23T18:00:00','退室'), now), null)
+  assert.match(validateChange(records, event('2','23T08:00:00','退室'), now), /矛盾/)
+  assert.match(validateChange(records, event('3','23T09:00:00','外出'), now), /同じ秒/)
+  assert.match(validateChange(records, event('3','25T09:00:00','入室'), now), /未来/)
+})
+
+test('記録の追加・日時変更・削除はv3 APIに送る', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => { calls.push([url, options]); return new Response(null, { status: 204 }) })
+  await writeAttendance('a/b', 'POST', undefined, { captured_at: '2026-12-23T00:00:00Z', tag: '入室' })
+  await writeAttendance('a/b', 'PATCH', 'x/y', { captured_at: '2026-12-23T01:00:00Z' })
+  await writeAttendance('a/b', 'DELETE', 'x/y')
+  assert.deepEqual(calls.map(([url, options]) => [url, options.method]), [['/api/v3/users/a%2Fb/measurements', 'POST'], ['/api/v3/users/a%2Fb/measurements/x%2Fy', 'PATCH'], ['/api/v3/users/a%2Fb/measurements/x%2Fy', 'DELETE']])
+  assert.deepEqual(JSON.parse(calls[1][1].body), { captured_at: '2026-12-23T01:00:00Z' })
 })

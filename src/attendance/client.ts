@@ -1,6 +1,12 @@
 export type User = { user_id: string; name: string }
 export type Measurement = { measurement_id: string; captured_at: string; tag: string | null }
 
+export async function writeAttendance(userId: string, method: 'POST' | 'PATCH' | 'DELETE', id?: string, data?: { captured_at: string; tag?: string }): Promise<void> {
+  const path = `/api/v3/users/${encodeURIComponent(userId)}/measurements${id ? `/${encodeURIComponent(id)}` : ''}`
+  const response = await fetch(path, { method, ...(data ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : {}) })
+  if (!response.ok) throw new Error(`記録を更新できませんでした（${response.status}）`)
+}
+
 async function getJson(path: string): Promise<unknown> {
   const response = await fetch(path, { cache: 'no-store' })
   if (!response.ok) throw new Error(`APIに接続できませんでした（${response.status}）`)
